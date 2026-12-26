@@ -856,6 +856,46 @@ private:
                 }
                 cparams_dft.n_rs_seq = 0;
 
+                // DFlash/DSpark drafts share tok_embd/output with the target model via ctx_other,
+                // which does not exist yet during fit. Use a lightweight no_alloc target context
+                // so common_get_device_memory_data() can measure draft weights, KV, and compute buffers.
+                const bool spec_dflash_or_dspark = has_draft && !spec_mtp && (
+                    std::find(params_base.speculative.types.begin(), params_base.speculative.types.end(),
+                              COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH) != params_base.speculative.types.end() ||
+                    std::find(params_base.speculative.types.begin(), params_base.speculative.types.end(),
+                              COMMON_SPECULATIVE_TYPE_DRAFT_DSPARK) != params_base.speculative.types.end());
+                llama_model_ptr   model_other_fit;
+                llama_context_ptr ctx_other_fit;
+                if (spec_dflash_or_dspark) {
+                    common_params params_other = params_base;
+                    params_other.moe_slot_bank = 0;
+                    params_other.moe_predictor = false;
+                    params_other.moe_k_prefill = 0;
+                    params_other.moe_k_decode  = 0;
+                    params_other.moe_k_decode_cycle.clear();
+                    params_other.moe_k_decode_schedule.clear();
+
+                    auto mparams_other = common_model_params_to_llama(params_other);
+                    mparams_other.no_alloc  = true;
+                    mparams_other.use_mmap  = false;
+                    mparams_other.use_mlock = false;
+
+                    model_other_fit.reset(llama_model_load_from_file(params_other.model.path.c_str(), mparams_other));
+                    if (model_other_fit != nullptr) {
+                        auto cparams_other = common_context_params_to_llama(params_other);
+                        cparams_other.n_ctx     = 16;
+                        cparams_other.n_batch   = 16;
+                        cparams_other.n_ubatch  = 16;
+                        cparams_other.n_seq_max = 1;
+                        cparams_other.n_rs_seq  = 0;
+                        cparams_other.no_perf   = true;
+                        cparams_other.ctx_other = nullptr;
+
+                        ctx_other_fit.reset(llama_init_from_model(model_other_fit.get(), cparams_other));
+                        cparams_dft.ctx_other = ctx_other_fit.get();
+                    }
+                }
+
                 std::vector<ggml_backend_dev_t> devs;
                 uint32_t hp_ngl = 0;
                 uint32_t hp_nct = 0;

@@ -54,6 +54,13 @@ int main(int argc, char ** argv) {
         return 1;
     }
 
+    for (const auto type : params.speculative.types) {
+        if (type == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH || type == COMMON_SPECULATIVE_TYPE_DRAFT_DSPARK) {
+            LOG_ERR("%s: --spec-type draft-dflash/draft-dspark requires ctx_other and block-diffusion decoding, which are not supported in llama-speculative; use llama-cli instead\n", __func__);
+            return 1;
+        }
+    }
+
     // max number of parallel drafting sequences (i.e. tree branches)
     const int n_seq_dft = params.n_parallel;
 
@@ -76,8 +83,12 @@ int main(int argc, char ** argv) {
     // load the target model
     auto llama_init_tgt = common_init_from_params(params);
 
-    model_tgt = llama_init_tgt->model();
-    ctx_tgt   = llama_init_tgt->context();
+    model_tgt = llama_init_tgt ? llama_init_tgt->model()   : NULL;
+    ctx_tgt   = llama_init_tgt ? llama_init_tgt->context() : NULL;
+    if (model_tgt == NULL || ctx_tgt == NULL) {
+        LOG_ERR("%s: failed to initialize target model '%s'\n", __func__, params.model.path.c_str());
+        return 1;
+    }
 
     // load the draft model
     params.devices = params.speculative.draft.devices;
@@ -92,8 +103,12 @@ int main(int argc, char ** argv) {
 
     auto llama_init_dft = common_init_from_params(params);
 
-    model_dft = llama_init_dft->model();
-    ctx_dft   = llama_init_dft->context();
+    model_dft = llama_init_dft ? llama_init_dft->model()   : NULL;
+    ctx_dft   = llama_init_dft ? llama_init_dft->context() : NULL;
+    if (model_dft == NULL || ctx_dft == NULL) {
+        LOG_ERR("%s: failed to initialize draft model '%s'\n", __func__, params.model.path.c_str());
+        return 1;
+    }
 
     const llama_vocab * vocab_tgt = llama_model_get_vocab(model_tgt);
     const llama_vocab * vocab_dft = llama_model_get_vocab(model_dft);
